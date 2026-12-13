@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>E-commerce — Back-office</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="css/app.css">
+    <script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+    <div class="brand">
+        <span class="logo" aria-hidden="true">◆</span>
+        <span>E-commerce</span>
+        <small>architecture microservices</small>
+    </div>
+    <nav class="tabs" aria-label="Vues">
+        <a class="tab" href="#orders" data-view="orders">Commandes</a>
+        <a class="tab" href="#inventory" data-view="inventory">Inventaire</a>
+        <a class="tab" href="#customers" data-view="customers">Clients</a>
+    </nav>
+    <div class="auth" id="auth"></div>
+</header>
+
+<main>
+    <!-- ======================= COMMANDES ======================= -->
+    <section class="view" id="view-orders">
+        <div class="view-head">
+            <div>
+                <h1>Commandes</h1>
+                <p class="muted">La réservation du stock est asynchrone (saga via RabbitMQ) : une nouvelle commande
+                    passe d'elle-même de <em>En validation</em> à <em>Confirmée</em>, <em>En attente de stock</em> ou <em>Refusée</em>.</p>
+            </div>
+            <div class="toolbar">
+                <select id="order-filter-status" aria-label="Filtrer par statut">
+                    <option value="">Tous les statuts</option>
+                    <option value="CREATED">En validation</option>
+                    <option value="PENDING_STOCK">En attente de stock</option>
+                    <option value="CONFIRMED">Confirmée</option>
+                    <option value="SHIPPED">Expédiée</option>
+                    <option value="CANCELLED">Annulée</option>
+                    <option value="REJECTED">Refusée</option>
+                </select>
+                <select id="order-filter-customer" aria-label="Filtrer par client">
+                    <option value="">Tous les clients</option>
+                </select>
+                <label class="check"><input type="checkbox" id="order-auto" checked> Actualisation auto</label>
+                <button class="btn" id="order-refresh" type="button">Actualiser</button>
+            </div>
+        </div>
+
+        <div class="layout">
+            <div class="card table-card">
+                <table class="table">
+                    <thead>
+                    <tr>
+                        <th>N°</th>
+                        <th>Client</th>
+                        <th>Statut</th>
+                        <th>Articles</th>
+                        <th class="num">Total</th>
+                        <th>Mise à jour</th>
+                        <th class="actions-col">Actions</th>
+                    </tr>
+                    </thead>
+                    <tbody id="orders-body"></tbody>
+                </table>
+                <p class="empty" id="orders-empty" hidden>Aucune commande pour le moment.</p>
+            </div>
+
+            <aside class="side">
+                <form class="card" id="order-form" autocomplete="off">
+                    <h2 id="order-form-title">Nouvelle commande</h2>
+                    <label class="field">N° du client
+                        <input id="order-customer" type="number" min="1" required list="customers-list"
+                               placeholder="ex. 1">
+                    </label>
+                    <datalist id="customers-list"></datalist>
+                    <div class="field">Articles</div>
+                    <div class="lines" id="order-lines"></div>
+                    <button type="button" class="btn ghost small" id="order-add-line">+ Ajouter un article</button>
+                    <div class="form-actions">
+                        <button type="button" class="btn ghost" id="order-cancel-edit" hidden>Annuler</button>
+                        <button type="submit" class="btn primary" id="order-submit">Passer la commande</button>
+                    </div>
+                </form>
+
+                <form class="card" id="order-stock-form" autocomplete="off">
+                    <h2>Vérifier le stock</h2>
+                    <p class="muted small">Interroge order-service, qui appelle inventory-service (REST + circuit breaker).</p>
+                    <div class="row">
+                        <select id="order-stock-sku" aria-label="Article"></select>
+                        <input type="number" id="order-stock-qty" min="1" value="1" aria-label="Quantité">
+                        <button class="btn" type="submit">Vérifier</button>
+                    </div>
+                    <div class="result" id="order-stock-result"></div>
+                </form>
+            </aside>
+        </div>
+    </section>
+
+    <!-- ======================= INVENTAIRE ======================= -->
+    <section class="view" id="view-inventory">
+        <div class="view-head">
+            <div>
+                <h1>Inventaire</h1>
+                <p class="muted">Gestion du stock, approvisionnement et suivi des commandes en attente d'approvisionnement.</p>
+            </div>
+            <div class="toolbar">
+                <label class="check"><input type="checkbox" id="inv-auto" checked> Actualisation auto</label>
+                <button class="btn" id="inv-refresh" type="button">Actualiser</button>
+            </div>
+        </div>
+
+        <div class="layout">
+            <div class="stack">
+                <div class="card table-card">
+                    <h2 class="card-title">Articles</h2>
+                    <table class="table">
+                        <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th>Article</th>
+                            <th class="num">Prix</th>
+                            <th class="num">Stock</th>
+                            <th class="actions-col">Approvisionner / gérer</th>
+                        </tr>
+                        </thead>
+                        <tbody id="products-body"></tbody>
+                    </table>
+                </div>
+
+                <div class="card table-card">
+                    <div class="card-title-row">
+                        <h2 class="card-title">Commandes en attente d'approvisionnement</h2>
+                        <button class="btn small" id="backorders-process" type="button">Traiter maintenant</button>
+                    </div>
+                    <table class="table">
+                        <thead>
+                        <tr><th>Commande</th><th>SKU</th><th class="num">Quantité</th><th>En attente depuis</th></tr>
+                        </thead>
+                        <tbody id="backorders-body"></tbody>
+                    </table>
+                    <p class="empty" id="backorders-empty" hidden>Aucune commande en attente.</p>
+                </div>
+
+                <div class="card table-card">
+                    <div class="card-title-row">
+                        <h2 class="card-title">Réservations de stock</h2>
+                        <form class="row compact" id="reservations-filter">
+                            <input type="number" id="res-order" min="1" placeholder="N° commande" aria-label="N° commande">
+                            <select id="res-status" aria-label="Statut">
+                                <option value="">Tous statuts</option>
+                                <option value="PENDING">En attente</option>
+                                <option value="RESERVED">Réservé</option>
+                                <option value="SHIPPED">Expédié</option>
+                                <option value="RELEASED">Libéré</option>
+                                <option value="CANCELLED">Annulé</option>
+                            </select>
+                            <button class="btn small" type="submit">Filtrer</button>
+                        </form>
+                    </div>
+                    <table class="table">
+                        <thead>
+                        <tr><th>Commande</th><th>Rév.</th><th>SKU</th><th class="num">Qté</th><th>Statut</th><th>Mise à jour</th></tr>
+                        </thead>
+                        <tbody id="reservations-body"></tbody>
+                    </table>
+                    <p class="empty" id="reservations-empty" hidden>Aucune réservation.</p>
+                </div>
+            </div>
+
+            <aside class="side">
+                <form class="card" id="product-form" autocomplete="off">
+                    <h2 id="product-form-title">Ajouter un article</h2>
+                    <label class="field">SKU <input id="p-sku" required maxlength="64" placeholder="KEYBOARD-001"></label>
+                    <label class="field">Nom <input id="p-name" required placeholder="Clavier mécanique"></label>
+                    <label class="field">Description <input id="p-description" placeholder="AZERTY"></label>
+                    <div class="row">
+                        <label class="field">Prix (€) <input id="p-price" type="number" min="0" step="0.01" required></label>
+                        <label class="field">Stock <input id="p-quantity" type="number" min="0" step="1" required></label>
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" class="btn ghost" id="product-cancel-edit" hidden>Annuler</button>
+                        <button type="submit" class="btn primary" id="product-submit">Ajouter</button>
+                    </div>
+                </form>
+
+                <form class="card" id="inv-check-form" autocomplete="off">
+                    <h2>Vérifier le stock</h2>
+                    <div class="row">
+                        <select id="inv-check-sku" aria-label="Article"></select>
+                        <input type="number" id="inv-check-qty" min="1" value="1" aria-label="Quantité">
+                        <button class="btn" type="submit">Vérifier</button>
+                    </div>
+                    <div class="result" id="inv-check-result"></div>
+                </form>
+            </aside>
+        </div>
+    </section>
+
+    <!-- ======================= CLIENTS ======================= -->
+    <section class="view" id="view-customers">
+        <div class="view-head">
+            <div>
+                <h1>Clients</h1>
+                <p class="muted">Supprimer un client annule automatiquement ses commandes non expédiées (événement <code>customer.deleted</code>).</p>
+            </div>
+            <div class="toolbar">
+                <button class="btn" id="cust-refresh" type="button">Actualiser</button>
+            </div>
+        </div>
+
+        <div class="layout">
+            <div class="card table-card">
+                <table class="table">
+                    <thead>
+                    <tr><th>N°</th><th>Nom</th><th>Email</th><th>Téléphone</th><th>Ville</th><th class="actions-col">Actions</th></tr>
+                    </thead>
+                    <tbody id="customers-body"></tbody>
+                </table>
+                <p class="empty" id="customers-empty" hidden>Aucun client.</p>
+            </div>
+
+            <aside class="side">
+                <form class="card" id="customer-form" autocomplete="off">
+                    <h2 id="customer-form-title">Nouveau client</h2>
+                    <div class="row">
+                        <label class="field">Prénom <input id="c-first" required maxlength="100"></label>
+                        <label class="field">Nom <input id="c-last" required maxlength="100"></label>
+                    </div>
+                    <label class="field">Email <input id="c-email" type="email" required maxlength="150"></label>
+                    <label class="field">Téléphone <input id="c-phone" placeholder="+33 6 12 34 56 78"></label>
+                    <label class="field">Adresse <input id="c-address"></label>
+                    <div class="row">
+                        <label class="field">Code postal <input id="c-postal" maxlength="20"></label>
+                        <label class="field">Ville <input id="c-city"></label>
+                    </div>
+                    <label class="field">Pays <input id="c-country"></label>
+                    <div class="form-actions">
+                        <button type="button" class="btn ghost" id="customer-cancel-edit" hidden>Annuler</button>
+                        <button type="submit" class="btn primary" id="customer-submit">Enregistrer</button>
+                    </div>
+                </form>
+            </aside>
+        </div>
+    </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<div class="modal" id="modal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <h3 id="modal-title"></h3>
+        <p id="modal-text"></p>
+        <div class="form-actions">
+            <button class="btn ghost" id="modal-no" type="button">Annuler</button>
+            <button class="btn danger" id="modal-yes" type="button">Confirmer</button>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>

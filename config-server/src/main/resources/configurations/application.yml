@@ -1,0 +1,72 @@
+# ------------------------------------------------------------------
+# Configuration commune à TOUS les microservices (profil par défaut = local)
+# ------------------------------------------------------------------
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka
+  instance:
+    prefer-ip-address: true
+
+spring:
+  # Schéma géré par Flyway (src/main/resources/db/migration de chaque service) ;
+  # Hibernate se contente de vérifier que les entités correspondent au schéma.
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  # Broker de messages : événements métier (saga) + Spring Cloud Bus
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: ecommerce
+    password: ecommerce
+    # Le relais de l'outbox attend l'accusé de réception du broker avant de marquer un événement publié
+    publisher-confirm-type: simple
+    template:
+      observation-enabled: true      # propagation des traces (Zipkin) dans les messages
+    listener:
+      simple:
+        observation-enabled: true
+        # Un seul consommateur par file : les événements d'une même commande sont traités dans l'ordre
+        concurrency: 1
+        max-concurrency: 1
+        prefetch: 10
+        # Après les nouvelles tentatives, le message est rejeté vers la dead letter queue (.dlq)
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1000
+          multiplier: 2
+
+outbox:
+  relay:
+    interval-ms: 1000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,circuitbreakers,refresh,busrefresh
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  zipkin:
+    tracing:
+      endpoint: http://localhost:9411/api/v2/spans
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"

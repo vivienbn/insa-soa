@@ -1,0 +1,2032 @@
+{
+  "info": {
+    "name": "E-commerce microservices — Scénario de démonstration",
+    "description": "Reproduit le scénario du projet (README, section scénario) à travers l'API Gateway.\n\n1. Importer cette collection et l'environnement « E-commerce — local », puis le sélectionner.\n2. Démarrer l'application (partie 1 du scénario).\n3. Dossiers 0, A, B, C : enchaînables avec le Runner (Run collection), dans l'ordre.\n   Les requêtes qui lisent le résultat de la saga attendent asyncDelayMs (2,5 s) avant de partir.\n4. Dossier D : manipulations manuelles (arrêt de RabbitMQ, d'un service, modification de configuration) — requête par requête.\n5. Dossier S : sécurité Keycloak (gateway lancée avec le profil secure).\n\nLa collection est rejouable : les identifiants sont capturés dans l'environnement et les stocks sont vérifiés relativement à leur valeur initiale.\nAuthentification : la collection envoie {{authToken}} (vide en mode local ; renseigné par S1 en mode sécurisé).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{authToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "0 - Vérifications du démarrage",
+      "description": "À lancer une fois tous les services démarrés (README / scénario, partie 1).",
+      "item": [
+        {
+          "name": "Config Server — configuration servie à order-service",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Configuration native trouvée\", () => {",
+                  "    const sources = pm.response.json().propertySources.map(s => s.name);",
+                  "    console.log(\"Sources de configuration :\", sources);",
+                  "    pm.expect(sources.some(n => n.includes(\"order-service.yml\"))).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{configServer}}/order-service/default",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Eureka — services enregistrés",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const apps = pm.response.json().applications.application.map(a => a.name);",
+                  "console.log(\"Services enregistrés :\", apps);",
+                  "pm.test(\"Les 4 services sont enregistrés\", () => {",
+                  "    pm.expect(apps).to.include.members([\"API-GATEWAY\", \"CUSTOMER-SERVICE\", \"INVENTORY-SERVICE\", \"ORDER-SERVICE\"]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{eureka}}/eureka/apps",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Gateway — santé",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/actuator/health",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A - Gestion des clients (customer-service)",
+      "description": "Cas 1 à 5.",
+      "item": [
+        {
+          "name": "1. Lister les clients de démo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Alice et Bruno sont présents\", () => {",
+                  "    const emails = pm.response.json().map(c => c.email);",
+                  "    pm.expect(emails).to.include.members([\"alice.martin@example.com\", \"bruno.durand@example.com\"]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/customers"
+          }
+        },
+        {
+          "name": "2. Enregistrer un client (Chloé)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Email unique à chaque exécution, pour pouvoir rejouer la collection",
+                  "pm.environment.set(\"chloeEmail\", \"chloe.\" + Date.now() + \"@example.com\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const c = pm.response.json();",
+                  "pm.environment.set(\"customerId\", c.id);",
+                  "pm.test(\"Client créé avec un identifiant\", () => pm.expect(c.id).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Chloe\",\n  \"lastName\": \"Petit\",\n  \"email\": \"{{chloeEmail}}\",\n  \"phone\": \"+33 6 11 22 33 44\",\n  \"city\": \"Nantes\",\n  \"country\": \"France\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3. Refus d'un email déjà utilisé (409)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"chloeEmailUpper\", pm.environment.get(\"chloeEmail\").toUpperCase());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Message explicite\", () => pm.expect(pm.response.json().detail).to.include(\"existe déjà\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Autre\",\n  \"lastName\": \"Personne\",\n  \"email\": \"{{chloeEmailUpper}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4. Mettre à jour le client",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Ville mise à jour\", () => pm.expect(pm.response.json().city).to.eql(\"Rennes\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/customers/{{customerId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Chloe\",\n  \"lastName\": \"Petit\",\n  \"email\": \"{{chloeEmail}}\",\n  \"phone\": \"+33 6 11 22 33 44\",\n  \"city\": \"Rennes\",\n  \"postalCode\": \"35000\",\n  \"country\": \"France\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5. Rechercher un client par email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Un seul résultat\", () => pm.expect(pm.response.json()).to.have.lengthOf(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/customers?email={{chloeEmail}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "B - Gestion du stock (inventory-service)",
+      "description": "Cas 6 à 9. Le cas 6 mémorise les stocks pour vérifier ensuite les variations.",
+      "item": [
+        {
+          "name": "6. Lister les articles (mémorise les stocks)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const stock = sku => (pm.response.json().find(p => p.sku === sku) || {}).quantity;",
+                  "pm.environment.set(\"laptopStock\", stock(\"LAPTOP-001\"));",
+                  "pm.environment.set(\"mouseStock\", stock(\"MOUSE-001\"));",
+                  "pm.environment.set(\"screenStock\", stock(\"SCREEN-001\"));",
+                  "// Quantité supérieure au stock d'écrans : la commande du cas 11 sera forcément en rupture",
+                  "pm.environment.set(\"screenQty\", stock(\"SCREEN-001\") + 3);",
+                  "console.log(\"Stocks :\", pm.response.json().map(p => p.sku + \"=\" + p.quantity).join(\", \"));",
+                  "pm.test(\"Articles de démo présents\", () => {",
+                  "    pm.expect(pm.response.json().map(p => p.sku)).to.include.members([\"LAPTOP-001\", \"PHONE-001\", \"MOUSE-001\", \"SCREEN-001\"]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products"
+          }
+        },
+        {
+          "name": "7. Ajouter un article (KEYBOARD-001)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 (créé) ou 409 (déjà créé lors d'une exécution précédente)\", () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 409]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/inventory/products",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"KEYBOARD-001\",\n  \"name\": \"Clavier mecanique\",\n  \"description\": \"AZERTY\",\n  \"price\": 79.9,\n  \"quantity\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "8. Modifier un article (prix)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Nouveau prix\", () => pm.expect(pm.response.json().price).to.eql(69.9));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/inventory/products/KEYBOARD-001",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"KEYBOARD-001\",\n  \"name\": \"Clavier mecanique\",\n  \"description\": \"AZERTY\",\n  \"price\": 69.9,\n  \"quantity\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "9a. Vérifier le stock d'un article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"En stock\", () => pm.expect(pm.response.json().inStock).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/check?sku=LAPTOP-001&quantity=2"
+          }
+        },
+        {
+          "name": "9b. Vérifier le stock d'une liste d'articles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"LAPTOP disponible, SCREEN insuffisant\", () => {",
+                  "    const r = pm.response.json();",
+                  "    pm.expect(r.find(x => x.sku === \"LAPTOP-001\").inStock).to.be.true;",
+                  "    pm.expect(r.find(x => x.sku === \"SCREEN-001\").inStock).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/inventory/check",
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  { \"sku\": \"LAPTOP-001\", \"quantity\": 2 },\n  { \"sku\": \"SCREEN-001\", \"quantity\": {{screenQty}} }\n]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "9c. Vérifier le stock via order-service (REST + circuit breaker)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Insuffisant\", () => pm.expect(pm.response.json().inStock).to.be.false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/stock-check?sku=SCREEN-001&quantity={{screenQty}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "C - Gestion des commandes (saga order ↔ inventory)",
+      "description": "Cas 10 à 22. Les requêtes « (après la saga) » attendent asyncDelayMs avant de lire le résultat.",
+      "item": [
+        {
+          "name": "10. Créer une commande (stock suffisant)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const o = pm.response.json();",
+                  "pm.environment.set(\"orderOkId\", o.id);",
+                  "pm.test(\"Statut initial CREATED (réservation asynchrone)\", () => pm.expect(o.status).to.eql(\"CREATED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 1,\n  \"items\": [\n    { \"sku\": \"LAPTOP-001\", \"quantity\": 2 },\n    { \"sku\": \"MOUSE-001\", \"quantity\": 1 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "10b. Consulter la commande (après la saga) → CONFIRMED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"CONFIRMED\", () => pm.expect(o.status).to.eql(\"CONFIRMED\"));",
+                  "pm.test(\"Total calculé avec les prix de l'inventaire\", () => pm.expect(o.totalAmount).to.eql(1824.88));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderOkId}}"
+          }
+        },
+        {
+          "name": "10c. Stock LAPTOP-001 décrémenté de 2",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 0));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const expected = Number(pm.environment.get(\"laptopStock\")) - 2;",
+                  "pm.test(\"Stock LAPTOP-001 = \" + expected, () => pm.expect(pm.response.json().quantity).to.eql(expected));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/LAPTOP-001"
+          }
+        },
+        {
+          "name": "11. Commander un article en rupture",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"orderPendingId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 2,\n  \"items\": [ { \"sku\": \"SCREEN-001\", \"quantity\": {{screenQty}} } ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "11b. Consulter la commande → PENDING_STOCK",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"PENDING_STOCK\", () => pm.expect(o.status).to.eql(\"PENDING_STOCK\"));",
+                  "pm.test(\"Motif détaillé\", () => pm.expect(o.statusReason).to.include(\"SCREEN-001\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderPendingId}}"
+          }
+        },
+        {
+          "name": "12. Commandes en attente d'approvisionnement",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"La commande en rupture est en attente\", () => {",
+                  "    const ids = pm.response.json().map(b => b.orderId);",
+                  "    pm.expect(ids).to.include(Number(pm.environment.get(\"orderPendingId\")));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/backorders"
+          }
+        },
+        {
+          "name": "13. Approvisionner SCREEN-001 (+5)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Stock restant = ancien stock + 5 - quantité servie\", () => {",
+                  "    const expected = Number(pm.environment.get(\"screenStock\")) + 5 - Number(pm.environment.get(\"screenQty\"));",
+                  "    pm.expect(pm.response.json().quantity).to.eql(expected);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/SCREEN-001/restock?quantity=5"
+          }
+        },
+        {
+          "name": "13b. Consulter la commande → CONFIRMED automatiquement",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"CONFIRMED après approvisionnement\", () => pm.expect(o.status).to.eql(\"CONFIRMED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderPendingId}}"
+          }
+        },
+        {
+          "name": "13c. Plus aucune attente pour cette commande",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Commande sortie de la file d'attente\", () => {",
+                  "    pm.expect(pm.response.json().map(b => b.orderId)).to.not.include(Number(pm.environment.get(\"orderPendingId\")));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/backorders"
+          }
+        },
+        {
+          "name": "14. Commander un article inconnu",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"orderRejectedId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 1,\n  \"items\": [ { \"sku\": \"XXX\", \"quantity\": 1 } ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "14b. Consulter la commande → REJECTED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"REJECTED\", () => pm.expect(o.status).to.eql(\"REJECTED\"));",
+                  "pm.test(\"Motif\", () => pm.expect(o.statusReason).to.include(\"XXX\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderRejectedId}}"
+          }
+        },
+        {
+          "name": "15a. Client inconnu → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Client introuvable\", () => pm.expect(pm.response.json().detail).to.include(\"Client introuvable\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 999,\n  \"items\": [ { \"sku\": \"LAPTOP-001\", \"quantity\": 1 } ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "15b. Quantité au-delà du maximum autorisé → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Limite configurée dans le Config Server\", () => pm.expect(pm.response.json().detail).to.include(\"maximum autorisé\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 1,\n  \"items\": [ { \"sku\": \"MOUSE-001\", \"quantity\": 150 } ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "16. Commande de Chloé (clavier + téléphone)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"orderChloeId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": {{customerId}},\n  \"items\": [\n    { \"sku\": \"KEYBOARD-001\", \"quantity\": 2 },\n    { \"sku\": \"PHONE-001\", \"quantity\": 1 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "16b. Consulter la commande de Chloé → CONFIRMED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"CONFIRMED\", () => pm.expect(o.status).to.eql(\"CONFIRMED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderChloeId}}"
+          }
+        },
+        {
+          "name": "17. Modifier une commande (3 ordinateurs, plus de souris)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "pm.test(\"Nouvelle révision\", () => pm.expect(o.revision).to.eql(2));",
+                  "pm.test(\"Repasse en validation\", () => pm.expect(o.status).to.eql(\"CREATED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gateway}}/api/orders/{{orderOkId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": 1,\n  \"items\": [ { \"sku\": \"LAPTOP-001\", \"quantity\": 3 } ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "17b. Consulter la commande → CONFIRMED (révision 2)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"CONFIRMED, révision 2\", () => { pm.expect(o.status).to.eql(\"CONFIRMED\"); pm.expect(o.revision).to.eql(2); });",
+                  "pm.test(\"Nouveau total\", () => pm.expect(o.totalAmount).to.eql(2699.97));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderOkId}}"
+          }
+        },
+        {
+          "name": "17c. Réservations de la commande (ancienne libérée, nouvelle réservée)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const statuses = pm.response.json().map(r => \"rév.\" + r.orderRevision + \" \" + r.sku + \" \" + r.status);",
+                  "console.log(statuses);",
+                  "pm.test(\"Révision 1 RELEASED, révision 2 RESERVED\", () => {",
+                  "    pm.expect(statuses).to.include.members([\"rév.1 LAPTOP-001 RELEASED\", \"rév.1 MOUSE-001 RELEASED\", \"rév.2 LAPTOP-001 RESERVED\"]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/reservations?orderId={{orderOkId}}"
+          }
+        },
+        {
+          "name": "17d. Stocks après modification",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const stock = sku => pm.response.json().find(p => p.sku === sku).quantity;",
+                  "pm.test(\"LAPTOP-001 = stock initial - 3\", () => pm.expect(stock(\"LAPTOP-001\")).to.eql(Number(pm.environment.get(\"laptopStock\")) - 3));",
+                  "pm.test(\"MOUSE-001 rendue = stock initial\", () => pm.expect(stock(\"MOUSE-001\")).to.eql(Number(pm.environment.get(\"mouseStock\"))));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products"
+          }
+        },
+        {
+          "name": "18. Annuler la commande",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"CANCELLED\", () => pm.expect(pm.response.json().status).to.eql(\"CANCELLED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderOkId}}/cancel"
+          }
+        },
+        {
+          "name": "18b. Stock LAPTOP-001 restitué",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 2500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const expected = Number(pm.environment.get(\"laptopStock\"));",
+                  "pm.test(\"Stock LAPTOP-001 = \" + expected, () => pm.expect(pm.response.json().quantity).to.eql(expected));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/LAPTOP-001"
+          }
+        },
+        {
+          "name": "19. Expédier la commande approvisionnée",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"SHIPPED\", () => pm.expect(pm.response.json().status).to.eql(\"SHIPPED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderPendingId}}/ship"
+          }
+        },
+        {
+          "name": "19b. Annuler une commande expédiée → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderPendingId}}/cancel"
+          }
+        },
+        {
+          "name": "20. Supprimer un article réservé → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Motif\", () => pm.expect(pm.response.json().detail).to.include(\"commandes en cours\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/KEYBOARD-001"
+          }
+        },
+        {
+          "name": "21. Supprimer le client Chloé (cascade)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/api/customers/{{customerId}}"
+          }
+        },
+        {
+          "name": "21b. Sa commande est annulée automatiquement",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 3500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                  "",
+                  "pm.test(\"CANCELLED — Client supprimé\", () => {",
+                  "    pm.expect(o.status).to.eql(\"CANCELLED\");",
+                  "    pm.expect(o.statusReason).to.eql(\"Client supprimé\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderChloeId}}"
+          }
+        },
+        {
+          "name": "21c. Stock KEYBOARD-001 restitué",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                  "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 1500));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const expected = 50;",
+                  "pm.test(\"Stock KEYBOARD-001 = \" + expected, () => pm.expect(pm.response.json().quantity).to.eql(expected));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/KEYBOARD-001"
+          }
+        },
+        {
+          "name": "22a. Filtrer les commandes annulées",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Contient les commandes annulées du scénario\", () => {",
+                  "    const ids = pm.response.json().map(o => o.id);",
+                  "    pm.expect(ids).to.include.members([Number(pm.environment.get(\"orderOkId\")), Number(pm.environment.get(\"orderChloeId\"))]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders?status=CANCELLED"
+          }
+        },
+        {
+          "name": "22b. Commandes du client 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Toutes au client 1\", () => pm.response.json().forEach(o => pm.expect(o.customerId).to.eql(1)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders?customerId=1"
+          }
+        },
+        {
+          "name": "22c. Supprimer la commande refusée",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderRejectedId}}"
+          }
+        },
+        {
+          "name": "22d. La commande supprimée n'existe plus → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders/{{orderRejectedId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "D - Mécanismes d'architecture (manipulations manuelles)",
+      "description": "Cas 23 à 26. Chaque sous-dossier demande une action hors de Postman (modifier un fichier, arrêter un service) : lisez sa description. À exécuter requête par requête, pas avec le Runner.",
+      "item": [
+        {
+          "name": "23 - Rafraîchissement de configuration à chaud (Spring Cloud Bus)",
+          "description": "AVANT : dans config-server/src/main/resources/configurations/order-service.yml, remplacer « max-quantity-per-item: 100 » par « 3 ». Le Config Server doit avoir été lancé avec CONFIG_NATIVE_LOCATIONS (voir le scénario).\nAPRÈS la démonstration : remettre 100 puis rejouer 23a.",
+          "item": [
+            {
+              "name": "23a. Diffuser le rafraîchissement (busrefresh)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{configServer}}/actuator/busrefresh",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            },
+            {
+              "name": "23b. Commander 5 souris → 400 si la limite est à 3",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                      "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 3000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "console.log(pm.response.code, pm.response.text());",
+                      "pm.test(\"400 avec la nouvelle limite (201 si le fichier n'a pas été modifié)\", () => {",
+                      "    pm.expect(pm.response.code).to.be.oneOf([400, 201]);",
+                      "    if (pm.response.code === 400) pm.expect(pm.response.json().detail).to.include(\"(3)\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{gateway}}/api/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"customerId\": 1,\n  \"items\": [ { \"sku\": \"MOUSE-001\", \"quantity\": 5 } ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "24 - Panne du broker : Transactional Outbox",
+          "description": "1) Dans un terminal : docker compose stop rabbitmq\n2) Envoyer 24a puis 24b (la commande reste CREATED)\n3) docker compose start rabbitmq, attendre ~25 s\n4) Envoyer 24c (CONFIRMED : l'événement mis en attente dans l'outbox est parti).",
+          "item": [
+            {
+              "name": "24a. Créer une commande pendant la panne",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "pm.environment.set(\"orderOutboxId\", pm.response.json().id);",
+                      "pm.test(\"Commande enregistrée malgré la panne du broker\", () => pm.expect(pm.response.json().status).to.eql(\"CREATED\"));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{gateway}}/api/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"customerId\": 1,\n  \"items\": [ { \"sku\": \"PHONE-001\", \"quantity\": 1 } ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "24b. Consulter → reste CREATED tant que RabbitMQ est arrêté",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                      "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 4000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const o = pm.response.json();",
+                      "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                      "",
+                      "pm.test(\"Toujours CREATED\", () => pm.expect(o.status).to.eql(\"CREATED\"));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{gateway}}/api/orders/{{orderOutboxId}}"
+              }
+            },
+            {
+              "name": "24c. Consulter après redémarrage de RabbitMQ → CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// La saga est asynchrone : on laisse le temps aux événements de circuler.",
+                      "setTimeout(() => {}, Number(pm.environment.get('asyncDelayMs') || 1000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const o = pm.response.json();",
+                      "console.log(\"Commande #\" + o.id + \" : \" + o.status + (o.statusReason ? \" — \" + o.statusReason : \"\") + \" (rév. \" + o.revision + \", total \" + o.totalAmount + \")\");",
+                      "",
+                      "pm.test(\"CONFIRMED\", () => pm.expect(o.status).to.eql(\"CONFIRMED\"));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{gateway}}/api/orders/{{orderOutboxId}}"
+              }
+            }
+          ]
+        },
+        {
+          "name": "25 - Panne d'un service : circuit breaker",
+          "description": "1) Arrêter customer-service (Ctrl+C dans son terminal)\n2) Envoyer 25a : 7 commandes d'affilée, les temps de réponse sont affichés dans la console Postman (View > Show Postman Console)\n3) Envoyer 25b : circuit OPEN\n4) Relancer customer-service, attendre ~40 s : les commandes repassent.",
+          "item": [
+            {
+              "name": "25a. Rafale de commandes (customer-service arrêté)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"503 : service client indisponible\", () => pm.response.to.have.status(503));",
+                      "const token = pm.environment.get(\"authToken\");",
+                      "const headers = { \"Content-Type\": \"application/json\" };",
+                      "if (token) headers.Authorization = \"Bearer \" + token;",
+                      "const results = [\"essai 1 : \" + pm.response.code + \" en \" + pm.response.responseTime + \" ms\"];",
+                      "function fire(i) {",
+                      "    if (i > 7) {",
+                      "        console.log(results.join(\"\\n\"));",
+                      "        pm.test(\"Après ouverture du circuit, la réponse est immédiate\", () => {",
+                      "            pm.expect(Number(results[results.length - 1].split(\" en \")[1].split(\" \")[0])).to.be.below(1000);",
+                      "        });",
+                      "        return;",
+                      "    }",
+                      "    const start = Date.now();",
+                      "    pm.sendRequest({",
+                      "        url: pm.environment.get(\"gateway\") + \"/api/orders\",",
+                      "        method: \"POST\",",
+                      "        header: headers,",
+                      "        body: { mode: \"raw\", raw: JSON.stringify({ customerId: 1, items: [{ sku: \"MOUSE-001\", quantity: 1 }] }) }",
+                      "    }, (err, res) => {",
+                      "        results.push(\"essai \" + i + \" : \" + (res ? res.code : err) + \" en \" + (Date.now() - start) + \" ms\");",
+                      "        fire(i + 1);",
+                      "    });",
+                      "}",
+                      "fire(2);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{gateway}}/api/orders",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"customerId\": 1,\n  \"items\": [ { \"sku\": \"MOUSE-001\", \"quantity\": 1 } ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "25b. État des circuit breakers d'order-service",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const cbs = pm.response.json().circuitBreakers;",
+                      "Object.entries(cbs).forEach(([name, cb]) => console.log(name, cb.state, \"échecs:\", cb.failedCalls, \"refusés:\", cb.notPermittedCalls));",
+                      "pm.test(\"Circuit du client OPEN\", () => {",
+                      "    const customer = Object.entries(cbs).find(([name]) => name.startsWith(\"CustomerClient\"));",
+                      "    pm.expect(customer[1].state).to.eql(\"OPEN\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{orderService}}/actuator/circuitbreakers",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "26 - Observabilité",
+          "description": "Consultation de RabbitMQ (API de management) et de Zipkin.",
+          "item": [
+            {
+              "name": "26a. Files RabbitMQ (dont dead letter queues)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const queues = pm.response.json().map(q => q.name + \" (\" + q.messages + \" msg)\");",
+                      "console.log(queues);",
+                      "pm.test(\"Files de la saga et DLQ déclarées\", () => {",
+                      "    const names = pm.response.json().map(q => q.name);",
+                      "    pm.expect(names).to.include.members([\"inventory-service.order-events\", \"order-service.inventory-events\",",
+                      "        \"order-service.customer-events\", \"inventory-service.order-events.dlq\"]);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{rabbitmqApi}}/api/queues",
+                "auth": {
+                  "type": "basic",
+                  "basic": [
+                    {
+                      "key": "username",
+                      "value": "ecommerce",
+                      "type": "string"
+                    },
+                    {
+                      "key": "password",
+                      "value": "ecommerce",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "26b. Services tracés par Zipkin",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "console.log(pm.response.json());",
+                      "pm.test(\"Traces des services métier\", () => pm.expect(pm.response.json()).to.include.members([\"order-service\", \"inventory-service\"]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{zipkin}}/api/v2/services",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "S - Sécurité OAuth2 / JWT (Keycloak)",
+      "description": "Prérequis : docker compose up -d keycloak, et la gateway lancée avec SPRING_PROFILES_ACTIVE=secure.\nS1 enregistre aussi le jeton admin dans authToken : toute la collection (dossiers A à D) peut alors être rejouée en mode sécurisé. Lancer « S0 » pour revenir au mode local.",
+      "item": [
+        {
+          "name": "S1. Connexion admin (rôles admin + user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const token = pm.response.json().access_token;",
+                  "pm.environment.set(\"adminToken\", token);",
+                  "pm.environment.set(\"authToken\", token); // utilisé par défaut par toute la collection",
+                  "pm.test(\"Jeton obtenu\", () => pm.expect(token).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{keycloak}}/realms/ecommerce/protocol/openid-connect/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "ecommerce-client",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "admin",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "admin",
+                  "type": "text"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "S2. Connexion alice (rôle user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const token = pm.response.json().access_token;",
+                  "pm.environment.set(\"aliceToken\", token);",
+                  "",
+                  "pm.test(\"Jeton obtenu\", () => pm.expect(token).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{keycloak}}/realms/ecommerce/protocol/openid-connect/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "ecommerce-client",
+                  "type": "text"
+                },
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "alice",
+                  "type": "text"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "S3. Anonyme : catalogue → 200 (public)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "S4. Anonyme : commandes → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "S5. Jeton falsifié → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "abc.def.ghi",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "S6. Alice : commandes → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/orders",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{aliceToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "S7. Alice : approvisionner → 403 (admin requis)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/MOUSE-001/restock?quantity=1",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{aliceToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "S8. Admin : approvisionner → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{gateway}}/api/inventory/products/MOUSE-001/restock?quantity=1",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "S9. Alice : liste des clients → 403 (admin requis)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/customers",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{aliceToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "S10. Admin : liste des clients → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/api/customers",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "S0. Revenir au mode local (oublier les jetons)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "[\"authToken\", \"adminToken\", \"aliceToken\"].forEach(v => pm.environment.set(v, \"\"));",
+                  "pm.test(\"Jetons effacés\", () => pm.expect(pm.environment.get(\"authToken\")).to.eql(\"\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/actuator/health",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

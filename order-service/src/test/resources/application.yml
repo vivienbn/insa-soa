@@ -1,0 +1,25 @@
+# Configuration des tests : remplace src/main/resources/application.yml (pas de Config Server,
+# pas d'Eureka, pas de bus). Base H2 en mode MySQL, schéma créé par les migrations Flyway
+# et vérifié par Hibernate (ddl-auto: validate).
+spring:
+  application:
+    name: order-service
+  cloud:
+    config:
+      enabled: false
+    bus:
+      enabled: false
+  datasource:
+    url: jdbc:h2:mem:order_test;MODE=MySQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+eureka:
+  client:
+    enabled: false

@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: customer-service
+  config:
+    # Toute la configuration (port, BDD, Eureka, RabbitMQ...) est fournie par le Config Server
+    import: configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      fail-fast: true
+      retry:
+        initial-interval: 2000
+        max-interval: 10000
+        max-attempts: 20
+        multiplier: 1.3

@@ -1,0 +1,49 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    # "native" (par défaut) : fichiers lus depuis le classpath, ou depuis un dossier monté
+    #   (CONFIG_NATIVE_LOCATIONS=file:/config/) pour les modifier sans reconstruire l'image.
+    # "git" : fichiers lus depuis un dépôt Git versionné (cf. profil plus bas).
+    active: ${CONFIG_PROFILE:native}
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: ${CONFIG_NATIVE_LOCATIONS:classpath:/configurations}
+  # Spring Cloud Bus : POST /actuator/busrefresh diffuse un événement de rafraîchissement
+  # à tous les services via RabbitMQ.
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: ecommerce
+    password: ecommerce
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,busrefresh
+
+---
+# Configuration versionnée dans un dépôt Git (ex. ce dépôt, poussé sur GitHub/GitLab).
+#   CONFIG_PROFILE=git
+#   CONFIG_GIT_URI=https://github.com/<compte>/ecommerce-microservices.git
+spring:
+  config:
+    activate:
+      on-profile: git
+  cloud:
+    config:
+      server:
+        git:
+          uri: ${CONFIG_GIT_URI}
+          default-label: ${CONFIG_GIT_BRANCH:main}
+          search-paths: ${CONFIG_GIT_SEARCH_PATHS:config-server/src/main/resources/configurations}
+          clone-on-start: true
+          # Dépôt privé : jeton d'accès personnel
+          username: ${CONFIG_GIT_USERNAME:}
+          password: ${CONFIG_GIT_PASSWORD:}

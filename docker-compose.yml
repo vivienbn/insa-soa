@@ -1,0 +1,182 @@
+# Prérequis : mvn clean package -DskipTests   (génère les .jar dans chaque target/)
+# Lancement   : docker compose up --build
+#
+# Seuls les points d'entrée et les outils d'administration sont publiés sur l'hôte.
+# Les microservices métier ne sont joignables que via l'API Gateway (sécurisée par JWT).
+services:
+
+  # ---------------- Bases de données : une par microservice ----------------
+  mysql-customer:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: customer_db
+      MYSQL_USER: customer_user
+      MYSQL_PASSWORD: customer_pass
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3309:3306"
+    volumes:
+      - customer-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql-order:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: order_db
+      MYSQL_USER: order_user
+      MYSQL_PASSWORD: order_pass
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3307:3306"
+    volumes:
+      - order-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql-inventory:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: inventory_db
+      MYSQL_USER: inventory_user
+      MYSQL_PASSWORD: inventory_pass
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3308:3306"
+    volumes:
+      - inventory-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------------- Messagerie : événements métier (saga) + Spring Cloud Bus ----------------
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ecommerce
+      RABBITMQ_DEFAULT_PASS: ecommerce
+    ports:
+      - "5672:5672"
+      - "15672:15672"   # console d'administration
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------------- Sécurité : fournisseur d'identité OAuth2 / OpenID Connect ----------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    ports:
+      - "8180:8080"
+    volumes:
+      - ./keycloak/realm-ecommerce.json:/opt/keycloak/data/import/realm-ecommerce.json:ro
+
+  # ---------------- Observabilité ----------------
+  zipkin:
+    image: openzipkin/zipkin:3
+    ports:
+      - "9411:9411"
+
+  # ---------------- Infrastructure ----------------
+  config-server:
+    build: ./config-server
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      # Fichiers de configuration montés depuis l'hôte : modifiables sans reconstruire l'image,
+      # puis POST http://localhost:8888/actuator/busrefresh
+      CONFIG_NATIVE_LOCATIONS: file:/config/
+    volumes:
+      - ./config-server/src/main/resources/configurations:/config:ro
+    ports:
+      - "8888:8888"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  discovery-server:
+    build: ./discovery-server
+    environment:
+      EUREKA_HOSTNAME: discovery-server
+    ports:
+      - "8761:8761"
+
+  api-gateway:
+    build: ./api-gateway
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+    ports:
+      - "8080:8080"
+    depends_on:
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+
+  # ---------------- Microservices métier (non publiés sur l'hôte) ----------------
+  customer-service:
+    build: ./customer-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+    depends_on:
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      mysql-customer:
+        condition: service_healthy
+
+  inventory-service:
+    build: ./inventory-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+    depends_on:
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      mysql-inventory:
+        condition: service_healthy
+
+  order-service:
+    build: ./order-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+    depends_on:
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      mysql-order:
+        condition: service_healthy
+
+volumes:
+  customer-db-data:
+  order-db-data:
+  inventory-db-data:
