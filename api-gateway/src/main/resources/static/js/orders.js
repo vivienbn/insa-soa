@@ -34,7 +34,7 @@ export function hideOrders() {
 async function loadAll() {
     await Promise.all([
         refreshProducts(),
-        refreshCustomers().catch(() => { store.customers = []; }), // liste réservée aux admins en mode sécurisé
+        refreshCustomers().catch(() => { store.customers = []; }),
     ]);
     fillCustomerSelect($('#order-filter-customer'), { emptyLabel: 'Tous les clients' });
     $('#customers-list').innerHTML = store.customers

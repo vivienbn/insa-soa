@@ -24,15 +24,3 @@ spring:
           uri: http://discovery-server:8761
           predicates:
             - Path=/eureka/**
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          # Clés publiques de Keycloak, lues par le réseau Docker interne.
-          jwk-set-uri: http://keycloak:8080/realms/ecommerce/protocol/openid-connect/certs
-
-gateway:
-  security:
-    enabled: true
-    # Émetteur attendu dans les jetons : Keycloak tel que vu par les clients (depuis l'hôte).
-    issuer: http://localhost:8180/realms/ecommerce

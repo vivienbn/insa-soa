@@ -28,9 +28,3 @@ spring:
           uri: http://localhost:8761
           predicates:
             - Path=/eureka/**
-
-# Sécurité OAuth2 / JWT (Keycloak). Désactivée en local pour pouvoir tester sans Keycloak ;
-# activée dans le profil docker (cf. api-gateway-docker.yml).
-gateway:
-  security:
-    enabled: false

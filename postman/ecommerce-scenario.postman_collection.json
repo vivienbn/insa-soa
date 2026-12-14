@@ -1,23 +1,13 @@
 {
   "info": {
     "name": "E-commerce microservices — Scénario de démonstration",
-    "description": "Reproduit le scénario du projet (README, section scénario) à travers l'API Gateway.\n\n1. Importer cette collection et l'environnement « E-commerce — local », puis le sélectionner.\n2. Démarrer l'application (partie 1 du scénario).\n3. Dossiers 0, A, B, C : enchaînables avec le Runner (Run collection), dans l'ordre.\n   Les requêtes qui lisent le résultat de la saga attendent asyncDelayMs (2,5 s) avant de partir.\n4. Dossier D : manipulations manuelles (arrêt de RabbitMQ, d'un service, modification de configuration) — requête par requête.\n5. Dossier S : sécurité Keycloak (gateway lancée avec le profil secure).\n\nLa collection est rejouable : les identifiants sont capturés dans l'environnement et les stocks sont vérifiés relativement à leur valeur initiale.\nAuthentification : la collection envoie {{authToken}} (vide en mode local ; renseigné par S1 en mode sécurisé).",
+    "description": "Scénario de démonstration de l'application, à travers l'API Gateway.\n\n1. Importer cette collection et l'environnement « E-commerce — local », puis le sélectionner.\n2. Démarrer l'application (./scripts/start-app.sh, ou docker compose up --build).\n3. Dossiers 0, A, B, C : enchaînables avec le Runner (Run collection), dans l'ordre.\n   Les requêtes qui lisent le résultat de la saga attendent asyncDelayMs (2,5 s) avant de partir.\n4. Dossier D : manipulations manuelles (arrêt de RabbitMQ, d'un service, modification de configuration) — requête par requête.\n\nLa collection est rejouable : les identifiants sont capturés dans l'environnement et les stocks sont vérifiés relativement à leur valeur initiale.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
-  },
-  "auth": {
-    "type": "bearer",
-    "bearer": [
-      {
-        "key": "token",
-        "value": "{{authToken}}",
-        "type": "string"
-      }
-    ]
   },
   "item": [
     {
       "name": "0 - Vérifications du démarrage",
-      "description": "À lancer une fois tous les services démarrés (README / scénario, partie 1).",
+      "description": "À lancer une fois tous les services démarrés.",
       "item": [
         {
           "name": "Config Server — configuration servie à order-service",
@@ -40,10 +30,7 @@
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{configServer}}/order-service/default",
-            "auth": {
-              "type": "noauth"
-            }
+            "url": "{{configServer}}/order-service/default"
           }
         },
         {
@@ -72,10 +59,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{eureka}}/eureka/apps",
-            "auth": {
-              "type": "noauth"
-            }
+            "url": "{{eureka}}/eureka/apps"
           }
         },
         {
@@ -95,10 +79,7 @@
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{gateway}}/actuator/health",
-            "auth": {
-              "type": "noauth"
-            }
+            "url": "{{gateway}}/actuator/health"
           }
         }
       ]
@@ -1335,7 +1316,7 @@
       "item": [
         {
           "name": "23 - Rafraîchissement de configuration à chaud (Spring Cloud Bus)",
-          "description": "AVANT : dans config-server/src/main/resources/configurations/order-service.yml, remplacer « max-quantity-per-item: 100 » par « 3 ». Le Config Server doit avoir été lancé avec CONFIG_NATIVE_LOCATIONS (voir le scénario).\nAPRÈS la démonstration : remettre 100 puis rejouer 23a.",
+          "description": "AVANT : dans config-server/src/main/resources/configurations/order-service.yml, remplacer « max-quantity-per-item: 100 » par « 3 ». (Le script start-app.sh fait lire ces fichiers au Config Server ; en Docker, ils sont montés dans le conteneur.)\nAPRÈS la démonstration : remettre 100 puis rejouer 23a.",
           "item": [
             {
               "name": "23a. Diffuser le rafraîchissement (busrefresh)",
@@ -1353,10 +1334,7 @@
               "request": {
                 "method": "POST",
                 "header": [],
-                "url": "{{configServer}}/actuator/busrefresh",
-                "auth": {
-                  "type": "noauth"
-                }
+                "url": "{{configServer}}/actuator/busrefresh"
               }
             },
             {
@@ -1528,9 +1506,7 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"503 : service client indisponible\", () => pm.response.to.have.status(503));",
-                      "const token = pm.environment.get(\"authToken\");",
                       "const headers = { \"Content-Type\": \"application/json\" };",
-                      "if (token) headers.Authorization = \"Bearer \" + token;",
                       "const results = [\"essai 1 : \" + pm.response.code + \" en \" + pm.response.responseTime + \" ms\"];",
                       "function fire(i) {",
                       "    if (i > 7) {",
@@ -1598,17 +1574,14 @@
               "request": {
                 "method": "GET",
                 "header": [],
-                "url": "{{orderService}}/actuator/circuitbreakers",
-                "auth": {
-                  "type": "noauth"
-                }
+                "url": "{{orderService}}/actuator/circuitbreakers"
               }
             }
           ]
         },
         {
-          "name": "26 - Observabilité",
-          "description": "Consultation de RabbitMQ (API de management) et de Zipkin.",
+          "name": "26 - Messagerie RabbitMQ",
+          "description": "Consultation de RabbitMQ (API de management) : exchanges, files et dead letter queues.",
           "item": [
             {
               "name": "26a. Files RabbitMQ (dont dead letter queues)",
@@ -1650,381 +1623,8 @@
                   ]
                 }
               }
-            },
-            {
-              "name": "26b. Services tracés par Zipkin",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
-                      "console.log(pm.response.json());",
-                      "pm.test(\"Traces des services métier\", () => pm.expect(pm.response.json()).to.include.members([\"order-service\", \"inventory-service\"]));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "GET",
-                "header": [],
-                "url": "{{zipkin}}/api/v2/services",
-                "auth": {
-                  "type": "noauth"
-                }
-              }
             }
           ]
-        }
-      ]
-    },
-    {
-      "name": "S - Sécurité OAuth2 / JWT (Keycloak)",
-      "description": "Prérequis : docker compose up -d keycloak, et la gateway lancée avec SPRING_PROFILES_ACTIVE=secure.\nS1 enregistre aussi le jeton admin dans authToken : toute la collection (dossiers A à D) peut alors être rejouée en mode sécurisé. Lancer « S0 » pour revenir au mode local.",
-      "item": [
-        {
-          "name": "S1. Connexion admin (rôles admin + user)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
-                  "const token = pm.response.json().access_token;",
-                  "pm.environment.set(\"adminToken\", token);",
-                  "pm.environment.set(\"authToken\", token); // utilisé par défaut par toute la collection",
-                  "pm.test(\"Jeton obtenu\", () => pm.expect(token).to.be.a(\"string\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": "{{keycloak}}/realms/ecommerce/protocol/openid-connect/token",
-            "body": {
-              "mode": "urlencoded",
-              "urlencoded": [
-                {
-                  "key": "grant_type",
-                  "value": "password",
-                  "type": "text"
-                },
-                {
-                  "key": "client_id",
-                  "value": "ecommerce-client",
-                  "type": "text"
-                },
-                {
-                  "key": "username",
-                  "value": "admin",
-                  "type": "text"
-                },
-                {
-                  "key": "password",
-                  "value": "admin",
-                  "type": "text"
-                }
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "S2. Connexion alice (rôle user)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
-                  "const token = pm.response.json().access_token;",
-                  "pm.environment.set(\"aliceToken\", token);",
-                  "",
-                  "pm.test(\"Jeton obtenu\", () => pm.expect(token).to.be.a(\"string\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": "{{keycloak}}/realms/ecommerce/protocol/openid-connect/token",
-            "body": {
-              "mode": "urlencoded",
-              "urlencoded": [
-                {
-                  "key": "grant_type",
-                  "value": "password",
-                  "type": "text"
-                },
-                {
-                  "key": "client_id",
-                  "value": "ecommerce-client",
-                  "type": "text"
-                },
-                {
-                  "key": "username",
-                  "value": "alice",
-                  "type": "text"
-                },
-                {
-                  "key": "password",
-                  "value": "alice",
-                  "type": "text"
-                }
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "S3. Anonyme : catalogue → 200 (public)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/api/inventory/products",
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "S4. Anonyme : commandes → 401",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/api/orders",
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "S5. Jeton falsifié → 401",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/api/orders",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "abc.def.ghi",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "S6. Alice : commandes → 200",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/api/orders",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{aliceToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "S7. Alice : approvisionner → 403 (admin requis)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "PATCH",
-            "header": [],
-            "url": "{{gateway}}/api/inventory/products/MOUSE-001/restock?quantity=1",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{aliceToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "S8. Admin : approvisionner → 200",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "PATCH",
-            "header": [],
-            "url": "{{gateway}}/api/inventory/products/MOUSE-001/restock?quantity=1",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "S9. Alice : liste des clients → 403 (admin requis)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/api/customers",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{aliceToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "S10. Admin : liste des clients → 200",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/api/customers",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "S0. Revenir au mode local (oublier les jetons)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "[\"authToken\", \"adminToken\", \"aliceToken\"].forEach(v => pm.environment.set(v, \"\"));",
-                  "pm.test(\"Jetons effacés\", () => pm.expect(pm.environment.get(\"authToken\")).to.eql(\"\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{gateway}}/actuator/health",
-            "auth": {
-              "type": "noauth"
-            }
-          }
         }
       ]
     }

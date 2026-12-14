@@ -1,0 +1,21 @@
+=============
+=== FRONT ===
+=============
+
+app : 8080
+
+==================
+=== MONITORING ===
+==================
+
+rabbitMQ : 15672 (ecommerce / ecommerce)
+
+======================
+=== MICRO SERVICES ===
+======================
+
+Eureka : 8761
+API GATEWAY : 8080
+CUSTOMER-SERVICE : 8083
+INVENTORY-SERVICE : 8082
+ORDER-SERVICE : 8081

@@ -1,6 +1,4 @@
-// Point d'entrée : navigation entre les vues et connexion Keycloak.
-import { getSession, login, logout } from './api.js';
-import { $, esc, toast, showError } from './ui.js';
+// Point d'entrée : navigation entre les vues.
 import { initOrders, showOrders, hideOrders } from './orders.js';
 import { initInventory, showInventory, hideInventory } from './inventory.js';
 import { initCustomers, showCustomers } from './customers.js';
@@ -21,43 +19,8 @@ function route() {
     VIEWS[name].show();
 }
 
-function renderAuth() {
-    const box = $('#auth');
-    const session = getSession();
-    if (session) {
-        box.innerHTML = `<span class="user">${esc(session.username)}</span>
-            ${session.roles.map(r => `<span class="role">${esc(r)}</span>`).join('')}
-            <button class="btn small ghost" id="logout" type="button">Déconnexion</button>`;
-        $('#logout').addEventListener('click', () => {
-            logout();
-            renderAuth();
-            toast('Déconnecté.');
-            route();
-        });
-        return;
-    }
-    box.innerHTML = `<form id="login-form" title="Nécessaire seulement si la sécurité Keycloak est activée">
-            <span class="muted small">Keycloak :</span>
-            <input id="login-user" placeholder="utilisateur" autocomplete="username" required>
-            <input id="login-pass" type="password" placeholder="mot de passe" autocomplete="current-password" required>
-            <button class="btn small" type="submit">Connexion</button>
-        </form>`;
-    $('#login-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        try {
-            const s = await login($('#login-user').value.trim(), $('#login-pass').value);
-            toast(`Connecté en tant que ${s.username} (${s.roles.join(', ') || 'aucun rôle'}).`, 'success');
-            renderAuth();
-            route();
-        } catch (err) {
-            showError(err);
-        }
-    });
-}
-
 initOrders();
 initInventory();
 initCustomers();
-renderAuth();
 window.addEventListener('hashchange', route);
 route();

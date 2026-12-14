@@ -53,10 +53,6 @@ code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; fon
 }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-.auth { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.auth form { display: flex; gap: 6px; align-items: center; }
-.auth input { width: 110px; }
-.auth .user { font-weight: 500; }
 .role { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
 
 /* ---------------- Mise en page ---------------- */
